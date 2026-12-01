@@ -1,0 +1,44 @@
+{
+  "title": "栖廊护理·病区餐车脚轮备件补给",
+  "subtitle": "从领用日报估算间歇需求，在整数包装和采购预算约束下生成补给单。",
+  "team": "栖廊护理后勤机务组 · 8 人，维护公共餐车，负责脚轮替换和配件补给。系统只处理脚轮与仓库记录。",
+  "workflow": "每周由机务值班员根据逐日出库、货架实盘和到货确认单安排采购，供货商按脚轮料号整包发货。",
+  "pain_points": ["若将未入账的日子当成零，当前领用率会被低估。","零领用和突然更换一对脚轮都常见，近几日简单平均跳动明显。","预算可能仅够部分包装，带刹脚轮短缺需要向采购员单独交接。"],
+  "upstream": "读取有完整日历的领用计数和四个料号同一计划日的库存快照。",
+  "downstream": "将复核员签发的采购行发送给采购组，机务值班员跟踪未覆盖缺口。",
+  "labels": {"datasets":"脚轮领用与库存","runs":"脚轮补给计算","results":"按料号采购建议","handoff":"采购领料单","input":"领用及实盘 CSV","action":"计算补给"},
+  "algorithm": "Croston–SBA 间歇需求预测与整包预算优化",
+  "method": "固定 α=0.20，分别对非零领用量 z 和非零领用间隔 q 作指数平滑。日需求为 (1−α/2)z/q。保护期为供货提前期加 7 天复核间隔，库存目标为日需求乘保护期加料号安全余量后向上取整。库存位置为实盘加期内确认在途减预留。整数动态规划在预算内最大化已满足缺口乘料号优先权，平局取支出更小的方案并以料号顺序稳定决策。滚动回测在最后三个非重叠窗口按当时可见记录与 28 天均值基线比较。预测只作采购期望，未包含缺货造成的领用截断。",
+  "seed_name": "栖廊_餐车脚轮领用实盘_2026-11-29.csv",
+  "scenario": ["07:45 值班员导出栖廊_餐车脚轮领用实盘_2026-11-29.csv。","08:00 核查四个料号各有 63 天连续领用和 11 月 29 日实盘。","08:10 提交 206 元计划，按真实包装换算数量。","08:15 核对 QF-100B 和 QF-75B 各采购一包，QF-75R 货架余量充足。","08:25 复核员签发采购行。","08:30 采购组从采购领料单发送订货，值班员另登记未满足缺口。"],
+  "columns": [
+    {"key":"sample_id","label":"记录号","type":"text"},
+    {"key":"sku","label":"脚轮料号","type":"text","choices":["QF-75B","QF-75R","QF-100B","QF-100R"]},
+    {"key":"kind","label":"记录用途","type":"text","choices":["领用","盘点"]},
+    {"key":"day","label":"日期（YYYY-MM-DD）","type":"text"},
+    {"key":"used","label":"当日领用（只）","type":"number","min":0,"max":150,"optional":true},
+    {"key":"on_hand","label":"实盘（只）","type":"number","min":0,"max":500,"optional":true},
+    {"key":"on_order","label":"保护期内确认在途（只）","type":"number","min":0,"max":500,"optional":true},
+    {"key":"reserved","label":"预留（只）","type":"number","min":0,"max":500,"optional":true}
+  ],
+  "parameter": {"key":"budget","label":"本次采购预算（元）","default":206,"min":0,"max":5000,"step":1,"description":"约束整数包装购置总价。"},
+  "result_columns": [
+    {"key":"sample_id","label":"料号"},{"key":"part","label":"备件"},{"key":"bin","label":"货位"},
+    {"key":"rate","label":"Croston–SBA 日需求"},{"key":"target","label":"目标库存"},
+    {"key":"position","label":"库存位置"},{"key":"deficit","label":"采购前缺口"},
+    {"key":"packs","label":"包装数"},{"key":"ordered","label":"采购量"},{"key":"spend","label":"采购金额"},
+    {"key":"unmet","label":"未覆盖缺口"},{"key":"decision","label":"交接决定"}
+  ],
+  "chart": {"key":"rate","label":"预测日均领用（只）"},
+  "verification": {
+    "path":"/api/domain/caster-purchase/{run_id}",
+    "assertions":[
+      {"sample_id":"QF-100B","key":"packs","value":1},
+      {"sample_id":"QF-100B","key":"unmet","value":9},
+      {"sample_id":"QF-75B","key":"spend","value":82},
+      {"sample_id":"QF-75B","key":"rate","min":0.46,"max":0.47},
+      {"sample_id":"QF-75R","key":"decision","value":"无需采购"},
+      {"sample_id":"QF-100R","key":"unmet","value":3}
+    ]
+  }
+}
