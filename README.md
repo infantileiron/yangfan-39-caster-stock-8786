@@ -20,6 +20,7 @@
 | 脚轮补给计算 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
 | 按料号采购建议 | `GET /api/domain/caster-purchase/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
 | 采购领料单 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
+| 日报错报核查 | `POST /api/audits/shifts` 开班抽件，`GET /api/audits/shifts/{id}` 读待查样本与漏报估计，`POST /api/audits/shifts/{id}/verdicts` 回填核查结论 |
 | 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
 
 ## 模型与输入
@@ -42,6 +43,33 @@
 运行参数 `budget` 默认 206，范围 0–5000。约束整数包装购置总价。
 
 数据不足或输入口径不成立时，任务返回 `failed` 及诊断信息。演示使用固定种子；可用数据版本 SHA-256、运行参数与依赖版本复现。
+
+## 日报错报核查
+
+脚轮日报偶有抄错，集中换轮又会让领用量骤增。核查班次从领用日报中抽件，由机务组回填“正确/错报”，供风险模型训练与漏报估计。
+
+```bash
+# 开班：同一 dataset_id + shift_key 只会冻结一次样本，重跑返回原样本
+curl -fsS -X POST http://127.0.0.1:19528/api/audits/shifts \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"dataset_id":"<uuid>","shift_key":"2026-12-02","max_samples":12}'
+
+# 回填核查结论
+curl -fsS -X POST http://127.0.0.1:19528/api/audits/shifts/<shift_id>/verdicts \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"sample_id":"QF-75B-D19","incorrect":true,"note":"实盘少 1 只"}'
+```
+
+规则：
+
+- 每班最多查 12 条。随机层先对全体未查日报做简单随机抽样（约一半配额，且不少于 5 条），风险层再按模型分数从其余日报中补齐。
+- 漏报估计只用**随机层**的核查结果外推未送查日报（Wilson 95% 区间）。风险层按分数挑，比例有偏，不参与估计。
+- 随机层有效核查不足 5 条时，估计返回 `status: "insufficient"`，`estimated_missed` 为 `null`，不给出数字。
+- 样本一经派出即冻结。`shift_key` 相同重跑返回同一批样本；不同班次只从“从未被挑中”的日报中抽。
+- 迟到的核查记录不改动已派样本，留到下次开班训练时并入；响应中 `estimator.late_records` 给出并入条数。
+- 日报身份按“料号 + 日期”认定，跨数据版本去重：次日导出重新编号的 `sample_id` 不会被当成新日报再抽一次。
+- 已核实日报达到 8 条且两类样本各不少于 2 条时训练逻辑回归风险模型，否则暂用规则打分（`estimator.type` 为 `heuristic`）。
+- 开班与回填仅复核员可用。
 
 ## 启动
 
@@ -84,8 +112,9 @@ curl -fsS http://127.0.0.1:19528/api/auth/login \
 ## 维护
 
 - 在容器内重播 seed，执行 `docker compose exec -T backend python -m scripts.seed_demo`。同内容只登记一次。
+- 本地跑核查相关测试：进入 `backend/`，`python -m pytest tests -q`（使用临时 SQLite，不依赖 Compose）。
 - 本地开发可安装 `backend/requirements.txt`，进入 `backend/` 后为 API 与 worker 设置相同的数据库和 Redis 连接，再分别运行 `uvicorn src.main:app` 和 `python -m src.worker`。
-- `backend/src/business` 存放数据生成、核心算法和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
+- `backend/src/business` 存放数据生成、核心算法和业务交接（含 `report_features.py` 日报特征与 `audit_sampling.py` 抽样/漏报估计），`models/routes/services` 管理存储、认证、任务、复核与核查，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
 - `BACKEND_PORT`、`DB_PORT` 控制本机端口，`SEED_DEMO` 控制启动演示数据，`DB_PASSWORD` 和 `JWT_SECRET` 配置连接与签名。部署时使用独立签名密钥及数据库密码，并关闭演示数据。
 - `Role`、`Stage`、`Decision` 位于 `src/constants/workflow.py`，用于 JWT、运行响应和复核接口。
 - 停止本项目用 `docker compose down`，保留数据库与计算产物命名卷。

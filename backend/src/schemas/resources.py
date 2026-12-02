@@ -35,5 +35,26 @@ def review_view(review):
     }
 
 
+def shift_view(shift, estimate=None, verdicts=None):
+    verdicts = verdicts or {}
+    item = {
+        "id": shift.id, "dataset_id": shift.dataset_id, "shift_key": shift.shift_key,
+        "max_samples": shift.max_samples, "random_seed": shift.random_seed,
+        "trained_on": shift.trained_on, "estimator": shift.estimator,
+        "samples": [
+            {**sample, "verdict": verdicts.get(sample["sample_id"])}
+            for sample in shift.samples
+        ],
+        "pending": [
+            sample["sample_id"] for sample in shift.samples
+            if sample["sample_id"] not in verdicts
+        ],
+        "author": shift.author, "created_at": utc(shift.created_at),
+    }
+    if estimate is not None:
+        item["estimate"] = estimate
+    return item
+
+
 def audit_view(event):
     return {"actor": event.actor, "action": event.action, "subject": event.subject, "created_at": utc(event.created_at)}

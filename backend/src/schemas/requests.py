@@ -30,3 +30,15 @@ class ReviewRequest(Request):
     decision: Decision
     samples: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=120)]], Field(max_length=500)]
     note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=1000)]
+
+
+class AuditShiftRequest(Request):
+    dataset_id: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+    shift_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    max_samples: Annotated[int, Field(ge=1, le=12)] = 12
+
+
+class VerdictRequest(Request):
+    sample_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    incorrect: bool
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
